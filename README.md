@@ -19,7 +19,7 @@ pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-gtk3 mingw-w64-x86_64-pkg-config
 
 ### Compilation:                        
 Windows (MSYS2 MinGW) :                                   
-gcc ressources_gtk.c -o ressources `pkg-config --cflags --libs gtk+-3.0` -mconsole
+gcc ressource_gtk.c -o ressources `pkg-config --cflags --libs gtk+-3.0` -mconsole
 
 ### Exécution:                             
 Windows :                             
