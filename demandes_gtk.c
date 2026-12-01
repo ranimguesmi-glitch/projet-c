@@ -6,6 +6,7 @@
 #define F_RES "ressources.txt"
 #define F_BEN "beneficiaires.txt"
 #define F_DEM "demandes.txt"
+#define F_OPS "operations.txt"
 
 /* =====================================================
    RESSOURCES (fichier ressources.txt)
@@ -70,13 +71,14 @@ Ressource *res_trouver(int id){
    ===================================================== */
 
 /// retourne 1 si le beneficiaire existe (et copie son nom), sinon 0
-int benef_nom(int id, char nom[]){
+int beneficiaire_nom(int id, char nom[]){
     FILE *f = fopen(F_BEN, "r");
     if(f == NULL) return 0;
     int i;
-    char n[50];
-    while(fscanf(f, "%d|%49[^\n]\n", &i, n) == 2){
-        if(i == id){
+    char n[50], ligne[500];
+    while(fgets(ligne, sizeof(ligne), f)){
+        // on lit seulement l'ID et le nom (les autres champs sont ignores)
+        if(sscanf(ligne, "%d|%49[^|\n]", &i, n) == 2 && i == id){
             strcpy(nom, n);
             fclose(f);
             return 1;
@@ -87,36 +89,68 @@ int benef_nom(int id, char nom[]){
 }
 
 /* =====================================================
-   DEMANDES TRAITEES (fichier demandes.txt)
+   GESTION DES DEMANDES : FILE (premier arrive, premier servi)
    ===================================================== */
 
-typedef struct Traite{
-    char benef[50];
+typedef struct Demande{
+    char beneficiaire[50];
     char res[50];
     int qte;
     int etat;              // 1 = confirme, 0 = refuse (stock insuffisant)
-    struct Traite *next;
-}Traite;
+    struct Demande *next;
+}Demande;
 
-Traite *dem_tete = NULL, *dem_queue = NULL;
+typedef struct File{
+    Demande *tete;         // la plus ancienne demande (sortie de la file)
+    Demande *queue;        // la plus recente demande (entree de la file)
+}File;
 
-void dem_ajouter(const char *benef, const char *res, int qte, int etat){
-    Traite *t = malloc(sizeof(Traite));
-    strncpy(t->benef, benef, 49); t->benef[49] = '\0';
-    strncpy(t->res,   res,   49); t->res[49]   = '\0';
-    t->qte = qte;
-    t->etat = etat;
-    t->next = NULL;
-    if(dem_queue == NULL) dem_tete = t;
-    else dem_queue->next = t;
-    dem_queue = t;
+File file = {NULL, NULL};
+
+/// enfiler : ajoute une demande a la fin de la file
+void enfiler(const char *beneficiaire, const char *res, int qte, int etat){
+    Demande *d = malloc(sizeof(Demande));
+    strncpy(d->beneficiaire, beneficiaire, 49); d->beneficiaire[49] = '\0';
+    strncpy(d->res,          res,          49); d->res[49]          = '\0';
+    d->qte = qte;
+    d->etat = etat;
+    d->next = NULL;
+    if(file.queue == NULL){
+        file.tete = d;                 // file vide : la demande est aussi la premiere
+    }
+    else{
+        file.queue->next = d;
+    }
+    file.queue = d;
+}
+
+/// defiler : retire la plus ancienne demande et la copie dans *out
+/// retourne 0 si la file est vide
+int defiler(Demande *out){
+    if(file.tete == NULL){
+        return 0;
+    }
+    Demande *d = file.tete;
+    *out = *d;
+    file.tete = d->next;
+    if(file.tete == NULL){
+        file.queue = NULL;             // la file est devenue vide
+    }
+    free(d);
+    return 1;
+}
+
+/// vide toute la file
+void vider_file(void){
+    Demande x;
+    while(defiler(&x));
 }
 
 void dem_sauvegarder(void){
     FILE *f = fopen(F_DEM, "w");
     if(f == NULL) return;
-    for(Traite *t = dem_tete; t; t = t->next){
-        fprintf(f, "%s|%s|%d|%d\n", t->benef, t->res, t->qte, t->etat);
+    for(Demande *d = file.tete; d; d = d->next){
+        fprintf(f, "%s|%s|%d|%d\n", d->beneficiaire, d->res, d->qte, d->etat);
     }
     fclose(f);
 }
@@ -127,7 +161,7 @@ void dem_charger(void){
     char b[50], r[50];
     int q, e;
     while(fscanf(f, "%49[^|]|%49[^|]|%d|%d\n", b, r, &q, &e) == 4){
-        dem_ajouter(b, r, q, e);
+        enfiler(b, r, q, e);
     }
     fclose(f);
 }
@@ -136,7 +170,7 @@ void dem_charger(void){
    INTERFACE GTK
    ===================================================== */
 
-GtkWidget *e_ben, *e_res, *e_qte, *label, *grille;
+GtkWidget *win, *e_ben, *e_res, *e_qte, *label, *grille;
 
 void afficher(void){
     gtk_container_foreach(GTK_CONTAINER(grille), (GtkCallback)gtk_widget_destroy, NULL);
@@ -147,12 +181,12 @@ void afficher(void){
     int ligne = 1;
     char cmd[120];
 
-    for(Traite *t = dem_tete; t; t = t->next){
-        sprintf(cmd, "%d x %s", t->qte, t->res);
-        const char *etat = (t->etat == 1) ? "Confirme" : "Refuse : stock insuffisant";
-        gtk_grid_attach(GTK_GRID(grille), gtk_label_new(t->benef), 0, ligne, 1, 1);
-        gtk_grid_attach(GTK_GRID(grille), gtk_label_new(cmd),      1, ligne, 1, 1);
-        gtk_grid_attach(GTK_GRID(grille), gtk_label_new(etat),     2, ligne, 1, 1);
+    for(Demande *d = file.tete; d; d = d->next){
+        sprintf(cmd, "%d x %s", d->qte, d->res);
+        const char *etat = (d->etat == 1) ? "Confirme" : "Refuse : stock insuffisant";
+        gtk_grid_attach(GTK_GRID(grille), gtk_label_new(d->beneficiaire), 0, ligne, 1, 1);
+        gtk_grid_attach(GTK_GRID(grille), gtk_label_new(cmd),             1, ligne, 1, 1);
+        gtk_grid_attach(GTK_GRID(grille), gtk_label_new(etat),            2, ligne, 1, 1);
         ligne++;
     }
     gtk_widget_show_all(grille);
@@ -169,7 +203,7 @@ void on_ajouter(GtkWidget *w, gpointer d){
         gtk_label_set_text(GTK_LABEL(label), "Erreur : donnees invalides");
         return;
     }
-    if(benef_nom(b, nomb) == 0){
+    if(beneficiaire_nom(b, nomb) == 0){
         gtk_label_set_text(GTK_LABEL(label), "Erreur : beneficiaire introuvable");
         return;
     }
@@ -181,14 +215,21 @@ void on_ajouter(GtkWidget *w, gpointer d){
     }
 
     if(res->stock < q){                     // DEPASSEMENT DE STOCK : on refuse
-        dem_ajouter(nomb, res->nom, q, 0);
+        enfiler(nomb, res->nom, q, 0);
         gtk_label_set_text(GTK_LABEL(label), "Refuse : stock insuffisant");
     }
     else{
         res->stock -= q;                    // on retire la quantite du stock
         sauvegarder_res();
-        dem_ajouter(nomb, res->nom, q, 1);
+        enfiler(nomb, res->nom, q, 1);
         gtk_label_set_text(GTK_LABEL(label), "Confirme");
+
+        // on note la commande a la fin de operations.txt (lue par le module distribution)
+        FILE *f = fopen(F_OPS, "a");
+        if(f){
+            fprintf(f, "%d|%d|%d\n", b, r, q);
+            fclose(f);
+        }
     }
     dem_sauvegarder();
 
@@ -198,14 +239,34 @@ void on_ajouter(GtkWidget *w, gpointer d){
     afficher();
 }
 
+/// supprime toutes les demandes affichees (avec confirmation)
+void on_supprimer_tout(GtkWidget *w, gpointer d){
+    if(file.tete == NULL){
+        gtk_label_set_text(GTK_LABEL(label), "Aucune demande a supprimer");
+        return;
+    }
+    GtkWidget *dlg = gtk_message_dialog_new(GTK_WINDOW(win), GTK_DIALOG_MODAL,
+                         GTK_MESSAGE_QUESTION, GTK_BUTTONS_YES_NO,
+                         "Supprimer toutes les demandes affichees ?");
+    int reponse = gtk_dialog_run(GTK_DIALOG(dlg));
+    gtk_widget_destroy(dlg);
+    if(reponse != GTK_RESPONSE_YES){
+        return;
+    }
+    vider_file();                           // la file est vide
+    dem_sauvegarder();                      // le fichier devient vide aussi
+    gtk_label_set_text(GTK_LABEL(label), "Toutes les demandes ont ete supprimees");
+    afficher();
+}
+
 int main(int argc, char **argv)
 {
     gtk_init(&argc, &argv);
     dem_charger();
 
-    GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(win), "Gestion des demandes");
-    gtk_window_set_default_size(GTK_WINDOW(win), 450, 350);
+    gtk_window_set_default_size(GTK_WINDOW(win), 450, 400);
     g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
     gtk_container_add(GTK_CONTAINER(win), box);
@@ -215,7 +276,9 @@ int main(int argc, char **argv)
     e_qte = gtk_entry_new();  gtk_entry_set_placeholder_text(GTK_ENTRY(e_qte), "Quantite");
 
     GtkWidget *b1 = gtk_button_new_with_label("Ajouter");
+    GtkWidget *b2 = gtk_button_new_with_label("Supprimer toutes les demandes");
     g_signal_connect(b1, "clicked", G_CALLBACK(on_ajouter), NULL);
+    g_signal_connect(b2, "clicked", G_CALLBACK(on_supprimer_tout), NULL);
 
     grille = gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(grille), 30);
@@ -225,6 +288,7 @@ int main(int argc, char **argv)
     gtk_container_add(GTK_CONTAINER(box), e_res);
     gtk_container_add(GTK_CONTAINER(box), e_qte);
     gtk_container_add(GTK_CONTAINER(box), b1);
+    gtk_container_add(GTK_CONTAINER(box), b2);
     gtk_container_add(GTK_CONTAINER(box), grille);
     gtk_container_add(GTK_CONTAINER(box), label);
 
