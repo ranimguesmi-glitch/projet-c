@@ -4,6 +4,8 @@
 #include <string.h>
 #include <ctype.h>
 #include <stdlib.h>
+#include <limits.h>
+#include <errno.h>
 
 #define F_RES "ressources.txt"
 
@@ -130,15 +132,35 @@ void afficher(void)
     gtk_widget_show_all(grille); //afficher la grille et tous les widgets qu'elle contient
 }
 
+/* Convertit un texte en entier.
+   Retourne 1 si TOUT le texte est un entier valide, 0 sinon (champ vide, "abc", "12abc", nombre trop grand).
+   Contrairement a atoi(), qui renvoie 0 sans prevenir quand le texte n'est pas un nombre. */
+int lire_entier(const char *texte, int *valeur){
+    char *fin;
+    errno = 0;
+    long v = strtol(texte, &fin, 10);
+    if(texte[0] == '\0' || *fin != '\0' || errno != 0 || v < INT_MIN || v > INT_MAX){
+        return 0;
+    }
+    *valeur = (int)v;
+    return 1;
+}
+
 //récupérer les informations saisies dans un formulaire GTK, de vérifier leur validité et d'ajouter une nouvelle ressource dans la liste chaînée.
 void on_ajouter(GtkWidget *w, gpointer d) 
 {   // saisie de id nom et stock
-    int id = atoi(gtk_entry_get_text(GTK_ENTRY(e_id)));//atoi() : convertit le texte en entier.
+    int id, stock;
     char *nom = (char *)gtk_entry_get_text(GTK_ENTRY(e_nom));
-    int stock = atoi(gtk_entry_get_text(GTK_ENTRY(e_stock)));
     // controle et affichage de msg d'error
-    if(id <= 0 || strlen(nom) == 0 || strlen(nom) >= 50 || stock < 0){
+    if(!lire_entier(gtk_entry_get_text(GTK_ENTRY(e_id)), &id) ||
+       !lire_entier(gtk_entry_get_text(GTK_ENTRY(e_stock)), &stock)){
+        gtk_label_set_text(GTK_LABEL(label), "Erreur : ID et stock doivent etre des nombres entiers");
+    }
+    else if(id <= 0 || strlen(nom) == 0 || strlen(nom) >= 50 || stock < 0){
         gtk_label_set_text(GTK_LABEL(label), "Erreur : donnees invalides");
+    }
+    else if(strchr(nom, '|')){
+        gtk_label_set_text(GTK_LABEL(label), "Erreur : le caractere | est interdit");
     }
     else if(res_ajouter(id, nom, stock) == 0){
         gtk_label_set_text(GTK_LABEL(label), "Erreur : ID deja utilise");
@@ -155,8 +177,11 @@ void on_ajouter(GtkWidget *w, gpointer d)
 
 void on_supprimer(GtkWidget *w, gpointer d)
 {
-    int id = atoi(gtk_entry_get_text(GTK_ENTRY(e_id)));//Récupérer l'ID saisi
-    if(res_supprimer(id) == 0){
+    int id;
+    if(!lire_entier(gtk_entry_get_text(GTK_ENTRY(e_id)), &id)){
+        gtk_label_set_text(GTK_LABEL(label), "Erreur : l'ID doit etre un nombre entier");
+    }
+    else if(res_supprimer(id) == 0){
         gtk_label_set_text(GTK_LABEL(label), "Erreur : ID introuvable");
     }
     else{
