@@ -33,7 +33,7 @@ Windows :
 
 # Gestion d'aide : ressources, bénéficiaires, demandes, distribution et statistiques
 
-Application de bureau écrite en **C** avec **GTK 3**. Elle permet de gérer des ressources (stock), des bénéficiaires, des demandes d'aide, la distribution (retrait sur place ou livraison par un livreur) et d'afficher des statistiques sous forme de graphiques.
+Application de bureau écrite en **C** avec **GTK 3**. Elle permet de gérer des ressources (stock), des bénéficiaires, des demandes d'aide, l'annulation d'une demande, la distribution (retrait sur place ou livraison par un livreur) et d'afficher des statistiques sous forme de graphiques.
 
 Toutes les données sont stockées dans des fichiers `.txt` (aucune base de données).
 
@@ -58,9 +58,12 @@ Toutes les données sont stockées dans des fichiers `.txt` (aucune base de donn
 | `ressources_gtk.c` | Gestion des ressources et de leur stock | Liste chaînée triée par ID |
 | `beneficiaires_gtk.c` | Gestion des bénéficiaires (avec ou sans livraison) | Arbre binaire de recherche |
 | `demandes_gtk.c` | Enregistrement des demandes et contrôle du stock | File (premier arrivé, premier servi) |
+| `annulation_gtk.c` | Annulation de la demande d'un bénéficiaire choisi (avant distribution) | Liste chaînée |
 | `distribution_gtk.c` | Traitement des demandes confirmées : dépôt le plus proche et livreur | Listes chaînées |
 | `statistiques_gtk.c` | Statistiques et graphiques en barres | Tableaux triés |
-| `villes.txt`, `depots.txt`, `livreurs.txt` | Données de configuration à fournir | Fichiers texte |
+| `depots_livreurs_gtk.c` | Ajout et suppression des dépôts et des livreurs (écrit `depots.txt` et `livreurs.txt`) | Tableaux |
+| `menu_gtk.c` | Menu principal qui lance tous les autres programmes | — |
+| `villes.txt`, `depots.txt`, `livreurs.txt` | Données de configuration (`depots.txt` et `livreurs.txt` se remplissent avec `depots_livreurs`) | Fichiers texte |
 
 Chaque fichier `.c` est un **programme indépendant** avec sa propre fenêtre. Les programmes communiquent entre eux uniquement par les fichiers `.txt`.
 
@@ -86,8 +89,11 @@ cd /c/chemin/vers/ton/projet
 gcc ressources_gtk.c     -o ressources     $(pkg-config --cflags --libs gtk+-3.0)
 gcc beneficiaires_gtk.c  -o beneficiaires  $(pkg-config --cflags --libs gtk+-3.0)
 gcc demandes_gtk.c       -o demandes       $(pkg-config --cflags --libs gtk+-3.0)
+gcc annulation_gtk.c     -o annulation     $(pkg-config --cflags --libs gtk+-3.0)
 gcc distribution_gtk.c   -o distribution   $(pkg-config --cflags --libs gtk+-3.0)
 gcc statistiques_gtk.c   -o stats          $(pkg-config --cflags --libs gtk+-3.0)
+gcc depots_livreurs_gtk.c -o depots_livreurs $(pkg-config --cflags --libs gtk+-3.0)
+gcc menu_gtk.c           -o menu           $(pkg-config --cflags --libs gtk+-3.0)
 ```
 
 ### Lancement
@@ -96,9 +102,14 @@ gcc statistiques_gtk.c   -o stats          $(pkg-config --cflags --libs gtk+-3.0
 ./ressources.exe
 ./beneficiaires.exe
 ./demandes.exe
+./annulation.exe
 ./distribution.exe
 ./stats.exe
+./depots_livreurs.exe
+./menu.exe
 ```
+
+`menu.exe` ouvre une fenêtre avec un bouton par module (Ressources, Bénéficiaires, Dépôts et livreurs, Demandes, Annulation, Distribution, Statistiques). Chaque bouton lance le `.exe` du même nom : tous les programmes doivent donc être compilés avec les noms ci-dessus et se trouver dans le même dossier que le menu.
 
 > **Important :** lancez toujours les programmes depuis **le même dossier**. Ils lisent et écrivent les fichiers `.txt` dans le dossier courant.
 > Fermez un programme avant de le recompiler, sinon Windows refuse d'écraser le `.exe`.
@@ -109,7 +120,7 @@ gcc statistiques_gtk.c   -o stats          $(pkg-config --cflags --libs gtk+-3.0
 
 ### Fichiers à préparer par l'utilisateur
 
-Ces fichiers sont de la **configuration** : ils doivent exister avant d'utiliser la distribution.
+Ces fichiers sont de la **configuration** : ils doivent exister avant d'utiliser la distribution. `depots.txt` et `livreurs.txt` peuvent être remplis à la main **ou** avec le programme `depots_livreurs` (section 5.7).
 
 | Fichier | Format d'une ligne | Exemple |
 |---|---|---|
@@ -135,26 +146,30 @@ depots.txt          livreurs.txt
 
 | Fichier | Format | Écrit par |
 |---|---|---|
-| `ressources.txt` | `id\|nom\|stock` | ressources, demandes |
+| `ressources.txt` | `id\|nom\|stock` | ressources, demandes, annulation |
 | `beneficiaires.txt` | `id\|nom\|livraison\|localisation` (`-` si pas de livraison) | beneficiaires |
-| `demandes.txt` | `beneficiaire\|ressource\|quantite\|etat` (1 = confirmé, 0 = refusé) | demandes |
-| `operations.txt` | `id_beneficiaire\|id_ressource\|quantite` (demandes confirmées en attente de traitement) | demandes, distribution |
+| `demandes.txt` | `beneficiaire\|ressource\|quantite\|etat` (1 = confirmé, 0 = refusé, 2 = annulé) | demandes, annulation |
+| `operations.txt` | `id_beneficiaire\|id_ressource\|quantite` (demandes confirmées en attente de traitement) | demandes, annulation, distribution |
 | `distributions.txt` | `beneficiaire\|ressource\|quantite\|livraison\|depot\|livreur` | distribution |
 
 ---
 
 ## 4. Utilisation pas à pas
 
-1. **Préparer** `villes.txt`, `depots.txt` et `livreurs.txt` (voir section 3).
+1. **Préparer** `villes.txt`, puis ajouter les dépôts et les livreurs avec `depots_livreurs` (ou écrire `depots.txt` et `livreurs.txt` à la main, voir section 3). Ajouter d'abord les dépôts, puis les livreurs.
 2. **Ressources** : ajouter chaque ressource avec son ID, son nom et son stock.
 3. **Bénéficiaires** : ajouter chaque bénéficiaire. Cocher « Livraison » pour activer la liste des villes et choisir la ville de livraison.
 4. **Demandes** : saisir l'ID du bénéficiaire, l'ID de la ressource et la quantité.
    - Stock suffisant : la demande est **confirmée**, le stock diminue et l'opération est notée dans `operations.txt`.
    - Stock insuffisant : la demande est **refusée** et le stock ne change pas.
-5. **Distribution** : cliquer sur **« Traiter les distributions confirmées »**.
+5. **Annulation** (facultatif, avant la distribution) : ouvrir `annulation`, choisir dans la liste déroulante la demande du bénéficiaire à annuler, puis cliquer sur **« Annuler la demande choisie »**.
+   - La quantité est remise dans `ressources.txt`.
+   - La demande passe à l'état « Annulé » dans `demandes.txt`.
+   - L'opération est retirée de `operations.txt`, elle ne sera donc pas distribuée.
+6. **Distribution** : cliquer sur **« Traiter les distributions confirmées »**.
    - Sans livraison : la distribution est enregistrée en « Retrait ».
    - Avec livraison : le dépôt le plus proche de la ville du bénéficiaire est trouvé, puis un livreur de ce dépôt est affecté.
-6. **Statistiques** : ouvrir `stats` et cliquer sur **« Actualiser »** pour voir les graphiques.
+7. **Statistiques** : ouvrir `stats` et cliquer sur **« Actualiser »** pour voir les graphiques.
 
 > Si une distribution reste « en attente », vérifiez : le bénéficiaire existe toujours, sa ville est dans `villes.txt`, `depots.txt` et `livreurs.txt` sont enregistrés et corrects. Les opérations en attente sont conservées dans `operations.txt` et seront retraitées au prochain clic.
 
@@ -219,12 +234,31 @@ Les demandes sont stockées dans une **file** : la première demande enregistré
 | `vider_file()` | Vide toute la file. |
 | `dem_sauvegarder()` | Écrit la file dans `demandes.txt`. |
 | `dem_charger()` | Relit `demandes.txt` au démarrage. |
-| `afficher()` | Affiche les demandes (bénéficiaire, commande, état : « Confirmé » ou « Refusé : stock insuffisant »). |
-| `on_ajouter()` | Valide la demande : bénéficiaire et ressource existants, stock suffisant ? Si oui, diminue le stock et écrit dans `operations.txt`. Sinon, la demande est refusée. |
+| `afficher()` | Affiche les demandes (bénéficiaire, commande, état : « Confirmé », « Refusé : stock insuffisant » ou « Annulé »). |
+| `on_ajouter()` | Relit `demandes.txt`, puis valide la demande : bénéficiaire et ressource existants, stock suffisant ? Si oui, diminue le stock et écrit dans `operations.txt`. Sinon, la demande est refusée. |
 | `on_supprimer_tout()` | Supprime toutes les demandes après confirmation. |
 | `main()` | Crée la fenêtre et lance GTK. |
 
-### 5.4 `distribution_gtk.c` : distribution et livraison
+### 5.4 `annulation_gtk.c` : annulation d'une demande
+
+Les opérations en attente de `operations.txt` sont rangées dans une **liste chaînée** (dans l'ordre du fichier). L'utilisateur choisit la demande à annuler, donc le bénéficiaire concerné : on peut supprimer un élément à n'importe quelle position, pas seulement le dernier.
+
+| Fonction | Description |
+|---|---|
+| `liberer_res()`, `charger_res()`, `sauvegarder_res()`, `res_trouver(id)` | Gèrent la liste des ressources (stock actuel relu dans `ressources.txt`). |
+| `beneficiaire_nom(id, nom)` | Retrouve le nom d'un bénéficiaire dans `beneficiaires.txt`. Retourne 0 s'il n'existe plus. |
+| `liberer_liste()` | Libère toute la liste des opérations. |
+| `ajouter_fin(b, r, q)` | Ajoute une opération à la fin de la liste. |
+| `charger_liste()` | Relit `operations.txt` et reconstruit la liste. |
+| `sauvegarder_liste()` | Réécrit `operations.txt` à partir de la liste. |
+| `supprimer_position(pos, out)` | Retire l'opération située à la position choisie (l'élément précédent est relié au suivant). Retourne 0 si la position n'existe pas. |
+| `marquer_demande_annulee(nomb, nomr, q)` | Passe la demande confirmée correspondante à l'état 2 (annulé) dans `demandes.txt`. |
+| `afficher()` | Affiche les demandes en attente et remplit la liste déroulante de choix. |
+| `on_annuler()` | Supprime l'opération choisie, remet le stock, marque la demande annulée et sauvegarde. |
+| `on_actualiser()` | Bouton « Actualiser ». |
+| `main()` | Crée la fenêtre et lance GTK. |
+
+### 5.5 `distribution_gtk.c` : distribution et livraison
 
 | Fonction | Description |
 |---|---|
@@ -245,7 +279,7 @@ Les demandes sont stockées dans une **file** : la première demande enregistré
 | `on_traiter()` | Bouton « Traiter les distributions confirmées » : lance `traiter_tout` et affiche un message de bilan. |
 | `main()` | Crée la fenêtre et lance GTK. |
 
-### 5.5 `statistiques_gtk.c` : statistiques et graphiques
+### 5.6 `statistiques_gtk.c` : statistiques et graphiques
 
 Les statistiques sont calculées à partir de `distributions.txt` (distributions déjà traitées).
 
@@ -261,6 +295,38 @@ Les statistiques sont calculées à partir de `distributions.txt` (distributions
 | `on_actualiser()` | Bouton « Actualiser ». |
 | `main()` | Crée la fenêtre avec les deux graphiques. |
 
+### 5.7 `depots_livreurs_gtk.c` : dépôts et livreurs
+
+Fenêtre à deux onglets (**Dépôts** et **Livreurs**) qui écrit directement dans `depots.txt` (`id|ville`) et `livreurs.txt` (`id|nom|id_depot|nb_livraisons`). Les données sont gardées dans deux tableaux (200 éléments au maximum chacun).
+
+| Fonction | Description |
+|---|---|
+| `charger_villes()` | Lit `villes.txt` pour remplir la liste déroulante des villes. |
+| `charger_depots()` / `sauvegarder_depots()` | Lisent et réécrivent `depots.txt`. |
+| `charger_livreurs()` / `sauvegarder_livreurs()` | Lisent et réécrivent `livreurs.txt` (le compteur de livraisons de chaque livreur est conservé). |
+| `depot_existe(id)` / `livreur_existe(id)` | Vérifient qu'un ID est déjà utilisé. |
+| `depot_a_des_livreurs(id)` | Indique si au moins un livreur est rattaché au dépôt. |
+| `lire_entier(texte, valeur)` | Convertit un texte en entier et refuse tout ce qui n'est pas un nombre valide. |
+| `remplir_villes()` / `remplir_depots_combo()` | Remplissent les listes déroulantes (villes ; dépôts affichés « id - ville »). |
+| `afficher_depots()` / `afficher_livreurs()` | Construisent les deux tableaux (le tableau des livreurs montre le dépôt et le nombre de livraisons). |
+| `actualiser()` | Relit les deux fichiers et rafraîchit tout l'affichage. |
+| `on_ajouter_depot()` | Vérifie l'ID (entier > 0, unique) et la ville choisie, ajoute le dépôt et sauvegarde. |
+| `on_supprimer_depot()` | Supprime un dépôt par ID. Refusé si des livreurs y sont encore rattachés. |
+| `on_ajouter_livreur()` | Vérifie l'ID, le nom (1 à 49 caractères, sans `|`) et le dépôt choisi, ajoute le livreur avec un compteur à 0 et sauvegarde. |
+| `on_supprimer_livreur()` | Supprime un livreur par ID. |
+| `main()` | Crée la fenêtre à onglets, charge les villes et les fichiers, lance GTK. |
+
+Les fichiers sont **relus avant chaque action**, car le module distribution met à jour les compteurs dans `livreurs.txt`.
+
+### 5.8 `menu_gtk.c` : menu principal
+
+| Fonction | Description |
+|---|---|
+| `lancer(programme)` | Lance un programme (`nom.exe` sous Windows, `./nom` sous Linux) sans bloquer le menu. |
+| `on_lancer()` | Fonction appelée par chaque bouton : ouvre le programme associé. |
+| `bouton(box, texte, programme)` | Crée un bouton et lui associe un programme. |
+| `main()` | Crée la fenêtre avec un bouton par module : `ressources`, `beneficiaires`, `depots_livreurs`, `demandes`, `annulation`, `distribution`, `stats`. |
+
 ---
 
 ## 6. Règles de saisie
@@ -269,6 +335,8 @@ Les statistiques sont calculées à partir de `distributions.txt` (distributions
 - Les noms contiennent entre 1 et 49 caractères. **N'utilisez jamais le caractère `|`** : il sert de séparateur dans les fichiers.
 - Le stock et les quantités sont des entiers (le stock peut valoir 0, une quantité de demande doit être supérieure à 0).
 - La ville de livraison se **choisit dans la liste** : elle est obligatoire quand « Livraison » est coché.
+- Les ID de dépôts et de livreurs sont des entiers strictement positifs et uniques. La ville d'un dépôt et le dépôt d'un livreur se choisissent dans une liste.
+- Un dépôt ne peut être supprimé que s'il n'a plus aucun livreur.
 
 ---
 
@@ -278,4 +346,6 @@ Les statistiques sont calculées à partir de `distributions.txt` (distributions
 - **Pas de gestion du temps** : la distribution n'enregistre ni heure de départ ni heure d'arrivée. Le livreur est choisi selon son nombre de livraisons.
 - **Noms regroupés** : les statistiques regroupent les bénéficiaires et les ressources par nom, car `distributions.txt` stocke les noms et non les ID.
 - **Module ressources** : il garde la liste en mémoire. Si vous le laissez ouvert pendant que le module demandes diminue le stock, une sauvegarde depuis la fenêtre ressources écrasera ces changements. Fermez-le et rouvrez-le avant de modifier les ressources.
+- **Annulation** : seules les demandes pas encore distribuées peuvent être annulées (une opération traitée par la distribution quitte `operations.txt`). Cliquez sur « Actualiser » avant d'annuler si un autre module tourne en même temps.
 - **Suppression d'un bénéficiaire** : les distributions déjà enregistrées gardent son nom ; une opération en attente d'un bénéficiaire supprimé n'est jamais traitée.
+- **Dépôts et livreurs** : le module `depots_livreurs` ne modifie pas un élément existant (pour corriger une erreur, supprimez-le puis ajoutez-le de nouveau). Supprimer un livreur remet à zéro son historique de livraisons.
